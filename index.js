@@ -5,6 +5,7 @@ const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
+const { createRemoteJWKSet, jwtVerify } = require("jose-cjs");
 
 dotenv.config();
 
@@ -24,19 +25,32 @@ const client = new MongoClient(uri, {
     deprecationErrors: true,
   },
 });
+const JWKS = createRemoteJWKSet(new URL(`${process.env.CLIENT_URL}/api/auth/jwks`));
+const verifyToken = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  const token = authHeader.split(" ")[1];
 
+  try {
+    const { payload } = await jwtVerify(token, JWKS);
+    next();
+  } catch (error) {
+    console.error("Token validation failed:", error);
+    throw error;
+  }
+};
 async function run() {
   try {
-    await client.connect();
+  //   await client.connect();
     const db = client.db("wanderlust");
     const destinationsCollection = db.collection("destinations");
+    const bookingCollection = db.collection("bookings");
     app.get("/destinations", async (req, res) => {
       const result = await destinationsCollection.find().toArray();
       res.send(result);
     });
-    app.get("/destinations/:id", async (req, res) => {
+    app.get("/destinations/:id", verifyToken, async (req, res) => {
       const id = req.params.id;
-      console.log(id);
+
       const result = await destinationsCollection.findOne({
         _id: new ObjectId(id),
       });
@@ -65,7 +79,28 @@ async function run() {
       });
       res.send(result);
     });
-    await client.db("admin").command({ ping: 1 });
+
+    // booking
+    app.delete("/booking/:bookingId",verifyToken, async (req, res) => {
+      const { bookingId } = req.params;
+      const result = await bookingCollection.deleteOne({
+        _id: new ObjectId(bookingId),
+      });
+
+      res.json(result);
+    });
+    app.get("/booking/:userId",verifyToken, async (req, res) => {
+      const { userId } = req.params;
+      const result = await bookingCollection.find({ userId: userId }).toArray();
+
+      res.json(result);
+    });
+    app.post("/bookings",verifyToken, async (req, res) => {
+      const bookings = req.body;
+      const result = await bookingCollection.insertOne(bookings);
+      res.json(result);
+    });
+    // await client.db("admin").command({ ping: 1 });
 
     console.log("✅ Connected to MongoDB");
 
